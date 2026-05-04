@@ -1,0 +1,9 @@
+selenium
+webdriver-manager
+networkx
+matplotlib
+requests
+pandas
+fpdf
+python-magic
+beautifulsoup4

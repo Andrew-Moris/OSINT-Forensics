@@ -1,0 +1,6 @@
+services:
+  osint:
+    build: .
+    image: osint-forensics:latest
+    volumes:
+      - ./evidence:/app/evidence
