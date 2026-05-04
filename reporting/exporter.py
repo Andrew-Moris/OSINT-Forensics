@@ -50,7 +50,7 @@ class Exporter:
         import ast
         for key, value in target_summary.items():
             if not value or value == "N/A" or value == "None" or value == "[]" or value == "{}":
-                pdf.multi_cell(0, 8, f"{key}: No public metadata found")
+                pdf.multi_cell(0, 8, f"{key}: [Redacted] or No Public Data")
                 continue
             
             try:
@@ -80,13 +80,18 @@ class Exporter:
         
         found_links = False
         if isinstance(cache_results, dict):
-            for platform, data in cache_results.items():
-                if isinstance(data, dict):
+            if "Cross_Platform_Presence" in cache_results:
+                for platform, data in cache_results["Cross_Platform_Presence"].items():
                     status = data.get("status", "Unknown")
-                    url = data.get("url", "N/A")
-                    if status == "Found":
-                        safe_url = self._safe_text(url)
+                    if status == "Found" or status == "Potential Hit (Bot Protected)":
+                        safe_url = self._safe_text(data.get("url", "N/A"))
                         pdf.multi_cell(0, 6, f"[+] {platform}: {safe_url}")
+                        found_links = True
+            if "Search_Engine_Cache" in cache_results:
+                for cache_type, data in cache_results["Search_Engine_Cache"].items():
+                    if data.get("available") == True:
+                        safe_url = self._safe_text(data.get("url", "N/A"))
+                        pdf.multi_cell(0, 6, f"[+] {cache_type}: {safe_url}")
                         found_links = True
         
         if not found_links:
@@ -102,7 +107,7 @@ class Exporter:
         if track_results:
             status = track_results.get("status", "")
             if "No previous snapshot" in status:
-                pdf.multi_cell(0, 6, "Initial baseline scan - no prior version for comparison.")
+                pdf.multi_cell(0, 6, "Initial forensic baseline established. Snapshot stored for future version comparison.")
             elif status == "Changes Detected":
                 pdf.multi_cell(0, 6, f"Changes detected! Found {track_results.get('changes_count', 0)} edited/deleted lines.")
                 diff_file = track_results.get("diff_file")
@@ -158,13 +163,44 @@ class Exporter:
         for f in evidence_files:
             if os.path.isfile(f):
                 filename = os.path.basename(f)
-                if filename.endswith(".png") or filename.endswith(".html") or filename.endswith(".csv"):
+                if filename.endswith(".png") or filename.endswith(".jpg") or filename.endswith(".html") or filename.endswith(".csv"):
                     try:
                         with open(f, "rb") as file_obj:
                             file_hash = hashlib.md5(file_obj.read()).hexdigest()
                         pdf.multi_cell(0, 6, f"[MD5] {filename}: {file_hash}")
                     except Exception:
                         pass
+        
+        # 7. OSINT Platform Coverage
+        pdf.add_page()
+        pdf.set_font("Arial", 'B', 14)
+        pdf.cell(0, 10, "7. OSINT Platform Coverage", 0, 1, 'L')
+        pdf.set_font("Arial", 'B', 10)
+        
+        # Table Header
+        pdf.cell(40, 8, "Platform", border=1)
+        pdf.cell(110, 8, "Tested URL", border=1)
+        pdf.cell(40, 8, "Status", border=1, ln=1)
+        
+        pdf.set_font("Arial", '', 9)
+        from core.platforms import PLATFORM_CONFIG
+        
+        platform_data = cache_results.get("Cross_Platform_Presence", {}) if isinstance(cache_results, dict) else {}
+        
+        for platform_name, config in PLATFORM_CONFIG.items():
+            if platform_name in platform_data:
+                status = platform_data[platform_name].get("status", "Unknown")
+                url = platform_data[platform_name].get("url", "N/A")
+            else:
+                status = "Not Checked"
+                url = config.get("url", "")
+                
+            pdf.cell(40, 8, self._safe_text(platform_name), border=1)
+            safe_url = self._safe_text(url)
+            if len(safe_url) > 60:
+                safe_url = safe_url[:57] + "..."
+            pdf.cell(110, 8, safe_url, border=1)
+            pdf.cell(40, 8, self._safe_text(status), border=1, ln=1)
         
         timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
         pdf_path = os.path.join(self.evidence_dir, f"Forensic_Report_{timestamp}.pdf")

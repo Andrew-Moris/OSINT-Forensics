@@ -66,13 +66,9 @@ class Visualizer:
         plt.axis('off')
         
         # Save output
-        timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
-        output_path = os.path.join(self.evidence_dir, f"network_map_{timestamp}.png")
-        
         # Required by specs: network_map.png
         generic_path = os.path.join(self.evidence_dir, "network_map.png")
         
-        plt.savefig(output_path, format="PNG", bbox_inches='tight', dpi=300)
         plt.savefig(generic_path, format="PNG", bbox_inches='tight', dpi=300)
         plt.close()
         
