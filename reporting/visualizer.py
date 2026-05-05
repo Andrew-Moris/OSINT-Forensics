@@ -24,7 +24,7 @@ class Visualizer:
         plt.figure(figsize=(14, 14), clear=True)
         
         # Calculate layout
-        pos = nx.spring_layout(graph, k=2.5, iterations=75)
+        pos = nx.spring_layout(graph, k=3.5, iterations=100, seed=42)
         
         # Determine key suspects based on degree centrality (top 3)
         key_suspects = []

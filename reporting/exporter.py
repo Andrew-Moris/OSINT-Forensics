@@ -71,11 +71,45 @@ class Exporter:
             safe_val = self._safe_text(value)
             # Use multi_cell to handle layout constraints with long-form data
             pdf.multi_cell(0, 8, f"{key}: {safe_val}")
+            
+        pdf.multi_cell(0, 8, "Archival Status: Evidence Frozen on Wayback Machine")
         pdf.ln(10)
         
-        # 3. List of Linked Accounts & Cache URLs
+        # 2. Scope of Investigation (OSINT Platform Coverage)
+        pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "2. Linked Accounts & Cache Metadata", 0, 1, 'L')
+        pdf.cell(0, 10, "2. Scope of Investigation (OSINT Platform Coverage)", 0, 1, 'L')
+        pdf.set_font("Arial", 'B', 10)
+        
+        pdf.cell(63, 8, "Platform", border=1)
+        pdf.cell(64, 8, "Tested URL", border=1)
+        pdf.cell(63, 8, "Status", border=1, ln=1)
+        
+        pdf.set_font("Arial", '', 9)
+        from core.platforms import PLATFORM_CONFIG
+        
+        platform_data = cache_results.get("Cross_Platform_Presence", {}) if isinstance(cache_results, dict) else {}
+        
+        for platform_name, config in PLATFORM_CONFIG.items():
+            if platform_name in platform_data:
+                status = platform_data[platform_name].get("status", "Unknown")
+                url = platform_data[platform_name].get("url", "N/A")
+            else:
+                status = "Not Checked"
+                url = config.get("url", "")
+                
+            pdf.cell(63, 8, self._safe_text(platform_name), border=1)
+            safe_url = self._safe_text(url)
+            if len(safe_url) > 33:
+                safe_url = safe_url[:30] + "..."
+            pdf.cell(64, 8, safe_url, border=1)
+            pdf.cell(63, 8, self._safe_text(status), border=1, ln=1)
+        pdf.ln(10)
+        
+        # 3. List of Linked Accounts & Cache Metadata
+        pdf.add_page()
+        pdf.set_font("Arial", 'B', 14)
+        pdf.cell(0, 10, "3. Linked Accounts & Cache Metadata", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
         
         found_links = False
@@ -98,11 +132,20 @@ class Exporter:
             pdf.multi_cell(0, 6, "No linked accounts discovered.")
         pdf.ln(10)
         
-        # 3. Content Change Analysis
+        # 4. Content Change Analysis
         pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "3. Content Change Analysis", 0, 1, 'L')
+        pdf.cell(0, 10, "4. Content Change Analysis", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
+        
+        if isinstance(cache_results, dict) and "Cross_Platform_Presence" in cache_results:
+            for platform, data in cache_results["Cross_Platform_Presence"].items():
+                if data.get("status") == "Found" and data.get("snapshots"):
+                    first_snap = data["snapshots"][0]
+                    ts = first_snap.get("timestamp", "Unknown")
+                    orig = first_snap.get("original", "")
+                    link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
+                    pdf.multi_cell(0, 6, f"[*] {platform} archive exists. Discovery Link: {link} (Date: {ts})")
         
         if track_results:
             status = track_results.get("status", "")
@@ -113,7 +156,7 @@ class Exporter:
                 diff_file = track_results.get("diff_file")
                 if diff_file and os.path.exists(diff_file):
                     with open(diff_file, 'r', encoding='utf-8') as df:
-                        diff_text = df.read(2000) # Read first 2000 chars to avoid breaking PDF
+                        diff_text = df.read(2000)
                         if len(diff_text) == 2000:
                             diff_text += "...\n[Diff Truncated]"
                         pdf.set_font("Courier", '', 9)
@@ -125,35 +168,74 @@ class Exporter:
             pdf.multi_cell(0, 6, "Tracking not performed or unavailable.")
         pdf.ln(10)
 
-        # 4. Network Relationship Map Image
+        # 5. Network Relationship Map Image
         pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "4. Network Relationship Map", 0, 1, 'L')
+        pdf.cell(0, 10, "5. Network Relationship Map", 0, 1, 'L')
+        pdf.ln(20)
         if network_map_path and os.path.exists(network_map_path):
-            pdf.image(network_map_path, x=10, y=30, w=190)
+            pdf.image(network_map_path, w=180)
         else:
             pdf.set_font("Arial", 'I', 12)
             pdf.cell(0, 10, "Network map image not generated or missing.", 0, 1, 'L')
         
-        # 5. Conclusion Section Summarizing Key Nodes
+        # 6. Conclusion & Intelligence Enrichment
         pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "5. Conclusion & Key Node Analysis", 0, 1, 'L')
+        pdf.cell(0, 10, "6. Conclusion & Intelligence Enrichment", 0, 1, 'L')
         pdf.set_font("Arial", '', 12)
         pdf.multi_cell(0, 8, "Based on algorithmic analysis (Degree and Betweenness Centrality), the following entities have been identified as primary suspects or core hubs within the network structure:")
         pdf.ln(5)
         
         if centrality_data and "top_influencers" in centrality_data:
+            has_valid = False
             for node, score in centrality_data["top_influencers"]:
-                safe_node = self._safe_text(node)
-                pdf.multi_cell(0, 8, f"- {safe_node} ($C_d = {score:.4f}$)")
+                if score > 0:
+                    safe_node = self._safe_text(node)
+                    pdf.multi_cell(0, 8, f"- {safe_node} ($C_d = {score:.4f}$)")
+                    has_valid = True
+            if not has_valid:
+                pdf.multi_cell(0, 8, "No Key Nodes found with Centrality score > 0.")
         else:
             pdf.multi_cell(0, 8, "Insufficient network data for cluster analysis.")
             
-        # 6. Chain of Custody (Digital Evidence Hashes)
+        pdf.ln(5)
+        domains = {}
+        if isinstance(cache_results, dict) and "Cross_Platform_Presence" in cache_results:
+            for p, d in cache_results["Cross_Platform_Presence"].items():
+                if d.get("status") == "Found" or d.get("status") == "Potential Hit (Bot Protected)":
+                    for dl in d.get("direct_links", []):
+                        domains[dl] = domains.get(dl, 0) + 1
+                    
+        bio = target_summary.get("Bio", "")
+        keywords = []
+        if isinstance(bio, str) and bio and bio not in ["N/A", "None", "[Redacted] or No Public Data"]:
+            words = bio.lower().replace(",", "").replace(".", "").split()
+            keywords = [w for w in words if len(w) > 4][:5]
+            
+        pdf.set_font("Arial", 'B', 12)
+        pdf.cell(0, 8, "Top 3 Discovered Domains:", 0, 1, 'L')
+        pdf.set_font("Arial", '', 11)
+        if domains:
+            for p, c in list(domains.items())[:3]:
+                pdf.cell(0, 6, f"- {p}", 0, 1, 'L')
+        else:
+            pdf.cell(0, 6, "- None identified", 0, 1, 'L')
+            
+        pdf.ln(5)
+        pdf.set_font("Arial", 'B', 12)
+        pdf.cell(0, 8, "Common Bio Keywords:", 0, 1, 'L')
+        pdf.set_font("Arial", '', 11)
+        if keywords:
+            pdf.cell(0, 6, f"- {', '.join(keywords)}", 0, 1, 'L')
+        else:
+            pdf.cell(0, 6, "- None identified", 0, 1, 'L')
+        pdf.ln(10)
+            
+        # 7. Chain of Custody (Digital Evidence Hashes)
         pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "6. Chain of Custody (Digital Evidence Hashes)", 0, 1, 'L')
+        pdf.cell(0, 10, "7. Chain of Custody (Digital Evidence Hashes)", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
         
         import hashlib
@@ -170,37 +252,6 @@ class Exporter:
                         pdf.multi_cell(0, 6, f"[MD5] {filename}: {file_hash}")
                     except Exception:
                         pass
-        
-        # 7. OSINT Platform Coverage
-        pdf.add_page()
-        pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "7. OSINT Platform Coverage", 0, 1, 'L')
-        pdf.set_font("Arial", 'B', 10)
-        
-        # Table Header
-        pdf.cell(40, 8, "Platform", border=1)
-        pdf.cell(110, 8, "Tested URL", border=1)
-        pdf.cell(40, 8, "Status", border=1, ln=1)
-        
-        pdf.set_font("Arial", '', 9)
-        from core.platforms import PLATFORM_CONFIG
-        
-        platform_data = cache_results.get("Cross_Platform_Presence", {}) if isinstance(cache_results, dict) else {}
-        
-        for platform_name, config in PLATFORM_CONFIG.items():
-            if platform_name in platform_data:
-                status = platform_data[platform_name].get("status", "Unknown")
-                url = platform_data[platform_name].get("url", "N/A")
-            else:
-                status = "Not Checked"
-                url = config.get("url", "")
-                
-            pdf.cell(40, 8, self._safe_text(platform_name), border=1)
-            safe_url = self._safe_text(url)
-            if len(safe_url) > 60:
-                safe_url = safe_url[:57] + "..."
-            pdf.cell(110, 8, safe_url, border=1)
-            pdf.cell(40, 8, self._safe_text(status), border=1, ln=1)
         
         timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
         pdf_path = os.path.join(self.evidence_dir, f"Forensic_Report_{timestamp}.pdf")

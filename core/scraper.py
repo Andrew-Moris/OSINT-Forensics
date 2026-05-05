@@ -133,6 +133,13 @@ class SocialScraper:
                         if content:
                             bio = content
                             break
+                            
+            if not bio:
+                import re
+                raw_text = soup.get_text(separator=' ')
+                bio_matches = re.findall(r'([^.]*(?:bio|developer|enthusiast|founder|student|engineer|based in|living in)[^.]*\.)', raw_text, re.IGNORECASE)
+                if bio_matches:
+                    bio = " ".join(set(bio_matches[:2])).strip()
                 
             profile_pic = None
             meta_img = soup.find('meta', attrs={'property': 'og:image'}) or \
@@ -149,6 +156,12 @@ class SocialScraper:
                     text_lower = text.lower()
                     if any(kw in text_lower for kw in ['lives in', 'location:', 'based in', 'from', 'located in']):
                         location_activity.append(text)
+                        
+            if not location_activity:
+                import re
+                loc_matches = re.findall(r'(?:location|based in|from|lives in)[\s:]+([A-Za-z\s,]{3,30})', soup.get_text(separator=' '), re.IGNORECASE)
+                if loc_matches:
+                    location_activity.extend(loc_matches[:2])
                         
             location_activity = list(set(location_activity))
             

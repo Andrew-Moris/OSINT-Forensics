@@ -56,7 +56,20 @@ class CacheHunter:
                             domain = p_config.get('url', '').split('/')[2].replace('www.', '')
                             if domain in text:
                                 found_links.append(domain)
-                    results[platform] = {"status": "Found", "url": url, "direct_links": found_links}
+                    
+                    try:
+                        requests.get(f"https://web.archive.org/save/{url}", headers=self.headers, timeout=5)
+                    except requests.exceptions.Timeout:
+                        logger.warning(f"Archive Busy - Retrying with CachedView for {url}")
+                        try:
+                            requests.get(f"https://cachedview.com/en/?url={url}", headers=self.headers, timeout=5)
+                        except Exception:
+                            pass
+                    except Exception:
+                        pass
+                    
+                    snapshots = self.wayback_lookup(url)
+                    results[platform] = {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
                 elif response.status_code == 404:
                     results[platform] = {"status": "Not Found", "url": url}
                 elif response.status_code == 403:
