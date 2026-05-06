@@ -81,9 +81,9 @@ class Exporter:
         pdf.cell(0, 10, "2. Scope of Investigation (OSINT Platform Coverage)", 0, 1, 'L')
         pdf.set_font("Arial", 'B', 10)
         
-        pdf.cell(63, 8, "Platform", border=1)
-        pdf.cell(64, 8, "Tested URL", border=1)
-        pdf.cell(63, 8, "Status", border=1, ln=1)
+        pdf.cell(30, 8, "Platform", border=1)
+        pdf.cell(130, 8, "Tested URL", border=1)
+        pdf.cell(30, 8, "Status", border=1, ln=1)
         
         pdf.set_font("Arial", '', 9)
         from core.platforms import PLATFORM_CONFIG
@@ -98,12 +98,10 @@ class Exporter:
                 status = "Not Checked"
                 url = config.get("url", "")
                 
-            pdf.cell(63, 8, self._safe_text(platform_name), border=1)
+            pdf.cell(50, 8, self._safe_text(platform_name), border=1)
             safe_url = self._safe_text(url)
-            if len(safe_url) > 33:
-                safe_url = safe_url[:30] + "..."
-            pdf.cell(64, 8, safe_url, border=1)
-            pdf.cell(63, 8, self._safe_text(status), border=1, ln=1)
+            pdf.cell(90, 8, safe_url, border=1)
+            pdf.cell(50, 8, self._safe_text(status), border=1, ln=1)
         pdf.ln(10)
         
         # 3. List of Linked Accounts & Cache Metadata
@@ -139,13 +137,17 @@ class Exporter:
         pdf.set_font("Arial", '', 11)
         
         if isinstance(cache_results, dict) and "Cross_Platform_Presence" in cache_results:
+            has_archives = False
             for platform, data in cache_results["Cross_Platform_Presence"].items():
                 if data.get("status") == "Found" and data.get("snapshots"):
+                    if not has_archives:
+                        pdf.multi_cell(0, 6, "Wayback Machine Discovery Links:")
+                        has_archives = True
                     first_snap = data["snapshots"][0]
                     ts = first_snap.get("timestamp", "Unknown")
                     orig = first_snap.get("original", "")
                     link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
-                    pdf.multi_cell(0, 6, f"[*] {platform} archive exists. Discovery Link: {link} (Date: {ts})")
+                    pdf.multi_cell(0, 6, f"  * {platform}: {link} (Date: {ts})")
         
         if track_results:
             status = track_results.get("status", "")
@@ -172,9 +174,16 @@ class Exporter:
         pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
         pdf.cell(0, 10, "5. Network Relationship Map", 0, 1, 'L')
-        pdf.ln(20)
+        
+        pdf.set_font("Arial", 'I', 11)
+        pdf.cell(0, 8, "Graph Legend:", 0, 1, 'L')
+        pdf.set_font("Arial", '', 10)
+        pdf.cell(0, 6, "- Red Nodes: Primary Hubs ($C_d \\ge 0.20$)", 0, 1, 'L')
+        pdf.cell(0, 6, "- Dashed Edges: Mentions/Interactions", 0, 1, 'L')
+        pdf.ln(10)
+        
         if network_map_path and os.path.exists(network_map_path):
-            pdf.image(network_map_path, w=180)
+            pdf.image(network_map_path, w=185)
         else:
             pdf.set_font("Arial", 'I', 12)
             pdf.cell(0, 10, "Network map image not generated or missing.", 0, 1, 'L')
@@ -200,25 +209,44 @@ class Exporter:
             pdf.multi_cell(0, 8, "Insufficient network data for cluster analysis.")
             
         pdf.ln(5)
-        domains = {}
-        if isinstance(cache_results, dict) and "Cross_Platform_Presence" in cache_results:
-            for p, d in cache_results["Cross_Platform_Presence"].items():
-                if d.get("status") == "Found" or d.get("status") == "Potential Hit (Bot Protected)":
-                    for dl in d.get("direct_links", []):
-                        domains[dl] = domains.get(dl, 0) + 1
+        from urllib.parse import urlparse
+        from core.platforms import PLATFORM_CONFIG
+        
+        top_domains = []
+        if centrality_data and "top_influencers" in centrality_data:
+            for node, score in centrality_data["top_influencers"]:
+                if score > 0:
+                    if node in PLATFORM_CONFIG:
+                        url_template = PLATFORM_CONFIG[node].get("url", "")
+                        domain = urlparse(url_template).netloc.replace("www.", "")
+                        if domain: top_domains.append(domain)
+                    elif str(node).startswith("http"):
+                        domain = urlparse(str(node)).netloc.replace("www.", "")
+                        if domain: top_domains.append(domain)
+                    else:
+                        top_domains.append(str(node))
+        
+        unique_domains = []
+        for d in top_domains:
+            if d not in unique_domains:
+                unique_domains.append(d)
+        unique_domains = unique_domains[:3]
                     
         bio = target_summary.get("Bio", "")
         keywords = []
         if isinstance(bio, str) and bio and bio not in ["N/A", "None", "[Redacted] or No Public Data"]:
-            words = bio.lower().replace(",", "").replace(".", "").split()
-            keywords = [w for w in words if len(w) > 4][:5]
+            import re
+            from collections import Counter
+            words = re.findall(r'\b[A-Za-z]{5,}\b', bio.lower())
+            counter = Counter(words)
+            keywords = [word for word, count in counter.most_common(5)]
             
         pdf.set_font("Arial", 'B', 12)
-        pdf.cell(0, 8, "Top 3 Discovered Domains:", 0, 1, 'L')
+        pdf.cell(0, 8, "Top 3 Discovered Domains (From Centrality Hubs):", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
-        if domains:
-            for p, c in list(domains.items())[:3]:
-                pdf.cell(0, 6, f"- {p}", 0, 1, 'L')
+        if unique_domains:
+            for d in unique_domains:
+                pdf.cell(0, 6, f"- {d}", 0, 1, 'L')
         else:
             pdf.cell(0, 6, "- None identified", 0, 1, 'L')
             

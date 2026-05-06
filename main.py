@@ -105,16 +105,20 @@ def main():
             if is_url:
                 track_results = scraper.track_changes(args.target)
                 
-            target_summary = {
+            exif = profile_data.get("extracted", {}).get("Exif_Data", "N/A")
+            if exif in ["No Exif Metadata", "Extraction Failed", "N/A"]:
+                exif = "No digital Exif metadata recovered from headers."
+
+            Master_Data = {
                 "Target": args.target,
                 "Type": "URL" if is_url else "Username",
                 "Username/Title": profile_data.get("extracted", {}).get("Username", "N/A"),
                 "Bio": profile_data.get("extracted", {}).get("Bio", "N/A"),
                 "Location Activity": str(profile_data.get("extracted", {}).get("Location_Activity_Patterns", "[]")),
                 "Website Links": str(profile_data.get("extracted", {}).get("Website_Links", "[]")),
-                "Exif Data": str(profile_data.get("extracted", {}).get("Exif_Data", "N/A"))
+                "Exif Data": exif
             }
-            exporter.generate_pdf(target_summary, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
+            exporter.generate_pdf(Master_Data, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
             logger.info("Full pipeline execution completed successfully.")
         else:
             logger.info(f"Running specific mode: {args.mode} on target: {args.target}")
