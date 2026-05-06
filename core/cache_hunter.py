@@ -17,8 +17,9 @@ class CacheHunter:
     def _get_utc_timestamp(self):
         return datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3] + 'Z'
 
-    def wayback_lookup(self, url):
-        logger.info(f"Querying Wayback Machine for: {url}")
+    def wayback_lookup(self, url, silent=False):
+        if not silent:
+            logger.info(f"Querying Wayback Machine for: {url}")
         clean_url = url.rstrip('/')
         cdx_url = f"http://web.archive.org/cdx/search/cdx?url={clean_url}/*&output=json&fl=timestamp,original,statuscode,digest,length"
         try:
@@ -33,12 +34,11 @@ class CacheHunter:
                 except json.JSONDecodeError:
                     pass
             return []
-        except requests.RequestException as e:
-            logger.error(f"Wayback lookup failed: {e}")
+        except Exception:
             return []
 
     def cross_platform_search(self, username):
-        logger.info(f"Running cross-platform presence check for: {username}")
+        print("[*] Phase 1: Live Discovery...")
         results = {}
         from core.platforms import restyle_username
         for platform, config in self.platforms.items():
@@ -59,16 +59,13 @@ class CacheHunter:
                     
                     try:
                         requests.get(f"https://web.archive.org/save/{url}", headers=self.headers, timeout=5)
-                    except requests.exceptions.Timeout:
-                        logger.warning(f"Archive Busy - Retrying with CachedView for {url}")
+                    except Exception:
                         try:
                             requests.get(f"https://cachedview.com/en/?url={url}", headers=self.headers, timeout=5)
                         except Exception:
                             pass
-                    except Exception:
-                        pass
                     
-                    snapshots = self.wayback_lookup(url)
+                    snapshots = self.wayback_lookup(url, silent=True)
                     results[platform] = {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
                 elif response.status_code == 404:
                     results[platform] = {"status": "Not Found", "url": url}
@@ -76,8 +73,18 @@ class CacheHunter:
                     results[platform] = {"status": "Potential Hit (Bot Protected)", "url": url}
                 else:
                     results[platform] = {"status": f"Status {response.status_code}", "url": url}
-            except requests.RequestException as e:
-                results[platform] = {"status": "Error", "error": str(e), "url": url}
+            except Exception:
+                results[platform] = {"status": "Error", "url": url}
+                
+        print("[*] Phase 2: Ghost Recovery...")
+        for platform, data in results.items():
+            if data["status"] == "Not Found":
+                snapshots = self.wayback_lookup(data["url"], silent=True)
+                if snapshots:
+                    results[platform]["status"] = "Ghost Profile (Deleted Evidence Found)"
+                    results[platform]["snapshots"] = snapshots
+                    print(f"[RECOVERED] {platform}")
+                    
         return results
 
     def detect_cache(self, url):

@@ -50,7 +50,7 @@ class Exporter:
         import ast
         for key, value in target_summary.items():
             if not value or value == "N/A" or value == "None" or value == "[]" or value == "{}":
-                pdf.multi_cell(0, 8, f"{key}: [Redacted] or No Public Data")
+                pdf.multi_cell(0, 8, f"{key}: Not Discovered")
                 continue
             
             try:
@@ -148,6 +148,12 @@ class Exporter:
                     orig = first_snap.get("original", "")
                     link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
                     pdf.multi_cell(0, 6, f"  * {platform}: {link} (Date: {ts})")
+                elif data.get("status") == "Ghost Profile (Deleted Evidence Found)" and data.get("snapshots"):
+                    first_snap = data["snapshots"][0]
+                    ts = first_snap.get("timestamp", "Unknown")
+                    orig = first_snap.get("original", "")
+                    link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
+                    pdf.multi_cell(0, 6, f"Evidence Recovery: Profile was deleted from {platform} but remains archived here: {link}")
         
         if track_results:
             status = track_results.get("status", "")
@@ -287,6 +293,8 @@ class Exporter:
         try:
             pdf.output(pdf_path)
             logger.info(f"Professional PDF Report generated successfully: {pdf_path}")
+            if network_map_path and os.path.exists(network_map_path):
+                os.remove(network_map_path)
             return pdf_path
         except Exception as e:
             logger.error(f"Failed to generate PDF Report: {e}")
