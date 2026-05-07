@@ -2,6 +2,7 @@ import networkx as nx
 import logging
 import pickle
 import os
+import re
 from datetime import datetime
 
 logger = logging.getLogger('OSINT_Forensics')
@@ -129,7 +130,6 @@ class GraphEngine:
                 if bio:
                     bio_links_map.setdefault(bio, []).append(url)
                     
-                    import re
                     mentions = re.findall(r'@[\w\.]+', bio)
                     for mention in mentions:
                         self.graph.add_node(mention, platform="Mentioned User")

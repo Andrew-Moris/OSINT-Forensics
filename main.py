@@ -1,7 +1,10 @@
+print("CORE_DEBUG: Interpreter started.", flush=True)
 import argparse
 import logging
 from datetime import datetime
 import os
+import sys
+import json
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 
@@ -21,11 +24,13 @@ class ForensicFormatter(logging.Formatter):
 
 logger = logging.getLogger('OSINT_Forensics')
 logger.setLevel(logging.INFO)
-ch = logging.StreamHandler()
+# Force output to stdout for Docker visibility
+ch = logging.StreamHandler(sys.stdout)
 ch.setLevel(logging.INFO)
 formatter = ForensicFormatter('[%(asctime)s] %(levelname)s - %(message)s')
 ch.setFormatter(formatter)
 logger.addHandler(ch)
+print("DEBUG: OSINT-Forensics Modules Loaded Successfully.", flush=True)
 
 def setup_selenium():
     logger.info("Initializing Selenium WebDriver")
@@ -43,6 +48,7 @@ def setup_selenium():
     return driver
 
 def main():
+    print("DEBUG: Main execution starting...", flush=True)
     parser = argparse.ArgumentParser(description="Advanced Digital Forensics & OSINT Investigation Tool")
     parser.add_argument("--target", required=True, help="Target URL or Username")
     parser.add_argument("--mode", required=True, choices=['archive', 'osint', 'graph', 'report', 'full'], help="Execution mode")
@@ -86,7 +92,6 @@ def main():
                 profile_data = {"target_url": args.target, "extracted": {"Username": args.target}}
             
             # 2. OSINT (Cache Hunter)
-            import json
             hunter_report_json = cache_hunter.generate_report(args.target, is_url=is_url)
             cache_results = json.loads(hunter_report_json)
             
@@ -106,19 +111,19 @@ def main():
                 track_results = scraper.track_changes(args.target)
                 
             exif = profile_data.get("extracted", {}).get("Exif_Data", "N/A")
-            if exif in ["No Exif Metadata", "Extraction Failed", "N/A"]:
-                exif = "No digital Exif metadata recovered from headers."
+            if exif in ["No Exif Metadata", "Extraction Failed", "N/A", "No Image URL"]:
+                exif = "N/A"
 
-            Master_Data = {
+            target_data = {
                 "Target": args.target,
                 "Type": "URL" if is_url else "Username",
                 "Username/Title": profile_data.get("extracted", {}).get("Username", "N/A"),
                 "Bio": profile_data.get("extracted", {}).get("Bio", "N/A"),
-                "Location Activity": str(profile_data.get("extracted", {}).get("Location_Activity_Patterns", "[]")),
+                "Location": str(profile_data.get("extracted", {}).get("Location_Activity_Patterns", "[]")),
                 "Website Links": str(profile_data.get("extracted", {}).get("Website_Links", "[]")),
-                "Exif Data": exif
+                "Exif": exif
             }
-            exporter.generate_pdf(Master_Data, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
+            exporter.generate_pdf(target_data, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
             logger.info("Full pipeline execution completed successfully.")
         else:
             logger.info(f"Running specific mode: {args.mode} on target: {args.target}")

@@ -1,11 +1,13 @@
 import os
 import time
 import hashlib
-import json
+
 import logging
 import random
 from datetime import datetime
 import difflib
+import requests
+import re
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -53,6 +55,7 @@ class SocialScraper:
         logger.info(f"Capturing evidence for: {url}")
         driver = self._get_driver()
         try:
+            driver.set_page_load_timeout(15)
             driver.get(url)
             time.sleep(3) # Wait for page load
             
@@ -90,7 +93,6 @@ class SocialScraper:
         if not image_url or not image_url.startswith('http'):
             return "No Image URL"
         try:
-            import requests
             resp = requests.get(image_url, timeout=5)
             if resp.status_code == 200:
                 if b"Exif" in resp.content[:1024]:
@@ -105,6 +107,7 @@ class SocialScraper:
         logger.info(f"Extracting profile data for: {url}")
         driver = self._get_driver()
         try:
+            driver.set_page_load_timeout(15)
             driver.get(url)
             time.sleep(3)
             
@@ -135,9 +138,13 @@ class SocialScraper:
                             break
                             
             if not bio:
-                import re
-                raw_text = soup.get_text(separator=' ')
-                bio_matches = re.findall(r'([^.]*(?:bio|developer|enthusiast|founder|student|engineer|based in|living in)[^.]*\.)', raw_text, re.IGNORECASE)
+                raw_text = soup.get_text(separator=' ').replace('\n', ' ')
+                sentences = raw_text.split('.')
+                bio_matches = []
+                for s in sentences:
+                    s_lower = s.lower()
+                    if any(kw in s_lower for kw in ['bio', 'developer', 'enthusiast', 'founder', 'student', 'engineer', 'based in', 'living in']):
+                        bio_matches.append(s.strip() + '.')
                 if bio_matches:
                     bio = " ".join(set(bio_matches[:2])).strip()
                 
@@ -158,7 +165,6 @@ class SocialScraper:
                         location_activity.append(text)
                         
             if not location_activity:
-                import re
                 loc_matches = re.findall(r'(?:location|based in|from|lives in)[\s:]+([A-Za-z\s,]{3,30})', soup.get_text(separator=' '), re.IGNORECASE)
                 if loc_matches:
                     location_activity.extend(loc_matches[:2])
@@ -167,7 +173,6 @@ class SocialScraper:
             
             website_links = []
             if bio:
-                import re
                 website_links.extend(re.findall(r'(https?://[^\s]+)', bio))
                 
             for a in soup.find_all('a', href=True):
@@ -202,6 +207,7 @@ class SocialScraper:
         logger.info(f"Tracking changes for: {url}")
         driver = self._get_driver()
         try:
+            driver.set_page_load_timeout(15)
             driver.get(url)
             time.sleep(3)
             

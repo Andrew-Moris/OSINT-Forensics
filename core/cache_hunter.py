@@ -3,6 +3,8 @@ import json
 import logging
 import requests
 from datetime import datetime
+from core.platforms import restyle_username
+from core.archiving import archive_page_silent, wayback_api_lookup, wayback_timeline_traversal
 
 logger = logging.getLogger('OSINT_Forensics')
 
@@ -19,11 +21,11 @@ class CacheHunter:
 
     def wayback_lookup(self, url, silent=False):
         if not silent:
-            logger.info(f"Querying Wayback Machine for: {url}")
+            logger.debug(f"Querying Wayback Machine for: {url}")
         clean_url = url.rstrip('/')
         cdx_url = f"http://web.archive.org/cdx/search/cdx?url={clean_url}/*&output=json&fl=timestamp,original,statuscode,digest,length"
         try:
-            response = requests.get(cdx_url, headers=self.headers, timeout=10)
+            response = requests.get(cdx_url, headers=self.headers, timeout=5)
             if response.status_code == 200:
                 try:
                     data = response.json()
@@ -34,14 +36,18 @@ class CacheHunter:
                 except json.JSONDecodeError:
                     pass
             return []
-        except Exception:
+        except Exception as e:
+            logger.debug(f"Wayback lookup error for {url}: {e}")
             return []
 
     def cross_platform_search(self, username):
-        print("[*] Phase 1: Live Discovery...")
+        print(f"[{self._get_utc_timestamp()}] [*] Phase 1: Live Web Dorking...", flush=True)
         results = {}
-        from core.platforms import restyle_username
-        for platform, config in self.platforms.items():
+        
+        priority_list = ['X', 'Instagram', 'GitHub', 'Facebook', 'LinkedIn', 'YouTube']
+        sorted_platforms = sorted(self.platforms.items(), key=lambda x: (x[0] not in priority_list, priority_list.index(x[0]) if x[0] in priority_list else 999))
+        
+        for platform, config in sorted_platforms:
             style = config.get('format', 'none')
             url_template = config.get('url')
             restyled_name = restyle_username(username, style)
@@ -49,6 +55,7 @@ class CacheHunter:
             try:
                 response = requests.get(url, headers=self.headers, timeout=5, allow_redirects=False)
                 if response.status_code == 200:
+                    print(f"[{self._get_utc_timestamp()}] [+] Found: {platform}", flush=True)
                     found_links = []
                     text = response.text.lower()
                     for p_name, p_config in self.platforms.items():
@@ -57,13 +64,7 @@ class CacheHunter:
                             if domain in text:
                                 found_links.append(domain)
                     
-                    try:
-                        requests.get(f"https://web.archive.org/save/{url}", headers=self.headers, timeout=5)
-                    except Exception:
-                        try:
-                            requests.get(f"https://cachedview.com/en/?url={url}", headers=self.headers, timeout=5)
-                        except Exception:
-                            pass
+                    archive_page_silent(url)
                     
                     snapshots = self.wayback_lookup(url, silent=True)
                     results[platform] = {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
@@ -76,14 +77,24 @@ class CacheHunter:
             except Exception:
                 results[platform] = {"status": "Error", "url": url}
                 
-        print("[*] Phase 2: Ghost Recovery...")
+        print(f"[{self._get_utc_timestamp()}] [*] Phase 2: Archives Searching...", flush=True)
         for platform, data in results.items():
-            if data["status"] == "Not Found":
-                snapshots = self.wayback_lookup(data["url"], silent=True)
-                if snapshots:
-                    results[platform]["status"] = "Ghost Profile (Deleted Evidence Found)"
-                    results[platform]["snapshots"] = snapshots
-                    print(f"[RECOVERED] {platform}")
+            if data["status"] in ["Found", "Potential Hit (Bot Protected)"]:
+                try:
+                    timeline = wayback_timeline_traversal(data["url"])
+                    if timeline:
+                        results[platform]["timeline"] = timeline
+                except Exception as e:
+                    logger.debug(f"Phase 2 timeline error for {platform}: {e}")
+            elif data["status"] == "Not Found":
+                try:
+                    snapshots = wayback_api_lookup(data["url"])
+                    if snapshots:
+                        results[platform]["status"] = "Ghost Profile Recovered"
+                        results[platform]["snapshots"] = snapshots
+                        print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} (Deleted Evidence Found)", flush=True)
+                except Exception as e:
+                    logger.debug(f"Phase 2 ghost recovery error for {platform}: {e}")
                     
         return results
 

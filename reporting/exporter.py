@@ -3,6 +3,13 @@ import pandas as pd
 from fpdf import FPDF
 import logging
 from datetime import datetime
+import ast
+import hashlib
+import glob
+import re
+from collections import Counter
+from urllib.parse import urlparse
+from core.platforms import PLATFORM_CONFIG
 
 logger = logging.getLogger('OSINT_Forensics')
 
@@ -47,10 +54,9 @@ class Exporter:
         pdf.cell(0, 10, "1. Target Summary", 0, 1, 'L')
         pdf.set_font("Arial", '', 12)
         
-        import ast
         for key, value in target_summary.items():
             if not value or value == "N/A" or value == "None" or value == "[]" or value == "{}":
-                pdf.multi_cell(0, 8, f"{key}: Not Discovered")
+                pdf.multi_cell(0, 8, f"{key}: Data Not Publicly Available")
                 continue
             
             try:
@@ -81,13 +87,11 @@ class Exporter:
         pdf.cell(0, 10, "2. Scope of Investigation (OSINT Platform Coverage)", 0, 1, 'L')
         pdf.set_font("Arial", 'B', 10)
         
-        pdf.cell(30, 8, "Platform", border=1)
-        pdf.cell(130, 8, "Tested URL", border=1)
-        pdf.cell(30, 8, "Status", border=1, ln=1)
+        pdf.cell(50, 8, "Platform", border=1)
+        pdf.cell(90, 8, "Tested URL", border=1)
+        pdf.cell(50, 8, "Status", border=1, ln=1)
         
         pdf.set_font("Arial", '', 9)
-        from core.platforms import PLATFORM_CONFIG
-        
         platform_data = cache_results.get("Cross_Platform_Presence", {}) if isinstance(cache_results, dict) else {}
         
         for platform_name, config in PLATFORM_CONFIG.items():
@@ -136,25 +140,33 @@ class Exporter:
         pdf.cell(0, 10, "4. Content Change Analysis", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
         
+        archive_found = False
         if isinstance(cache_results, dict) and "Cross_Platform_Presence" in cache_results:
-            has_archives = False
             for platform, data in cache_results["Cross_Platform_Presence"].items():
-                if data.get("status") == "Found" and data.get("snapshots"):
-                    if not has_archives:
-                        pdf.multi_cell(0, 6, "Wayback Machine Discovery Links:")
-                        has_archives = True
+                if data.get("status") == "Ghost Profile Recovered" and data.get("snapshots"):
                     first_snap = data["snapshots"][0]
                     ts = first_snap.get("timestamp", "Unknown")
                     orig = first_snap.get("original", "")
                     link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
-                    pdf.multi_cell(0, 6, f"  * {platform}: {link} (Date: {ts})")
-                elif data.get("status") == "Ghost Profile (Deleted Evidence Found)" and data.get("snapshots"):
-                    first_snap = data["snapshots"][0]
-                    ts = first_snap.get("timestamp", "Unknown")
-                    orig = first_snap.get("original", "")
-                    link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
-                    pdf.multi_cell(0, 6, f"Evidence Recovery: Profile was deleted from {platform} but remains archived here: {link}")
-        
+                    pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} | Evidence Date: {ts} | Archive URL: {link}")
+                    archive_found = True
+                
+                if "timeline" in data and data["timeline"]:
+                    timeline = data["timeline"]
+                    if "Earliest" in timeline:
+                        earliest = timeline["Earliest"]
+                        ts = earliest.get("timestamp", "Unknown")
+                        link = earliest.get("url", "N/A")
+                        pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} (Earliest) | Evidence Date: {ts} | Archive URL: {link}")
+                        archive_found = True
+                    if "Latest" in timeline:
+                        latest = timeline["Latest"]
+                        ts = latest.get("timestamp", "Unknown")
+                        link = latest.get("url", "N/A")
+                        if timeline.get("Earliest", {}).get("timestamp") != ts:
+                            pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} (Latest) | Evidence Date: {ts} | Archive URL: {link}")
+                            archive_found = True
+
         if track_results:
             status = track_results.get("status", "")
             if "No previous snapshot" in status:
@@ -173,7 +185,8 @@ class Exporter:
             else:
                 pdf.multi_cell(0, 6, "No changes detected since last scan.")
         else:
-            pdf.multi_cell(0, 6, "Tracking not performed or unavailable.")
+            if not archive_found:
+                pdf.multi_cell(0, 6, "Tracking not performed or unavailable.")
         pdf.ln(10)
 
         # 5. Network Relationship Map Image
@@ -190,6 +203,7 @@ class Exporter:
         
         if network_map_path and os.path.exists(network_map_path):
             pdf.image(network_map_path, w=185)
+            os.remove(network_map_path)
         else:
             pdf.set_font("Arial", 'I', 12)
             pdf.cell(0, 10, "Network map image not generated or missing.", 0, 1, 'L')
@@ -215,9 +229,6 @@ class Exporter:
             pdf.multi_cell(0, 8, "Insufficient network data for cluster analysis.")
             
         pdf.ln(5)
-        from urllib.parse import urlparse
-        from core.platforms import PLATFORM_CONFIG
-        
         top_domains = []
         if centrality_data and "top_influencers" in centrality_data:
             for node, score in centrality_data["top_influencers"]:
@@ -241,8 +252,6 @@ class Exporter:
         bio = target_summary.get("Bio", "")
         keywords = []
         if isinstance(bio, str) and bio and bio not in ["N/A", "None", "[Redacted] or No Public Data"]:
-            import re
-            from collections import Counter
             words = re.findall(r'\b[A-Za-z]{5,}\b', bio.lower())
             counter = Counter(words)
             keywords = [word for word, count in counter.most_common(5)]
@@ -272,9 +281,6 @@ class Exporter:
         pdf.cell(0, 10, "7. Chain of Custody (Digital Evidence Hashes)", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
         
-        import hashlib
-        import glob
-        
         evidence_files = glob.glob(os.path.join(self.evidence_dir, "*"))
         for f in evidence_files:
             if os.path.isfile(f):
@@ -293,8 +299,6 @@ class Exporter:
         try:
             pdf.output(pdf_path)
             logger.info(f"Professional PDF Report generated successfully: {pdf_path}")
-            if network_map_path and os.path.exists(network_map_path):
-                os.remove(network_map_path)
             return pdf_path
         except Exception as e:
             logger.error(f"Failed to generate PDF Report: {e}")

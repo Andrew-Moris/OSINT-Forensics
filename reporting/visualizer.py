@@ -4,7 +4,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import logging
-from datetime import datetime
+
 
 logger = logging.getLogger('OSINT_Forensics')
 
