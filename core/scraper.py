@@ -11,6 +11,7 @@ import re
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger('OSINT_Forensics')
@@ -43,6 +44,7 @@ class SocialScraper:
         # Rotating User-Agent
         user_agent = random.choice(USER_AGENTS)
         chrome_options.add_argument(f"user-agent={user_agent}")
+        chrome_options.page_load_strategy = 'eager'
         
         if os.path.exists("/usr/bin/chromium"):
             chrome_options.binary_location = "/usr/bin/chromium"
@@ -55,9 +57,13 @@ class SocialScraper:
         logger.info(f"Capturing evidence for: {url}")
         driver = self._get_driver()
         try:
-            driver.set_page_load_timeout(15)
-            driver.get(url)
-            time.sleep(3) # Wait for page load
+            try:
+                driver.set_page_load_timeout(15)
+                driver.get(url)
+                time.sleep(3) # Wait for page load
+            except (TimeoutException, WebDriverException) as e:
+                logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+                return None
             
             timestamp = self._get_utc_timestamp()
             safe_time = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
@@ -107,9 +113,24 @@ class SocialScraper:
         logger.info(f"Extracting profile data for: {url}")
         driver = self._get_driver()
         try:
-            driver.set_page_load_timeout(15)
-            driver.get(url)
-            time.sleep(3)
+            try:
+                driver.set_page_load_timeout(15)
+                driver.get(url)
+                time.sleep(3)
+            except (TimeoutException, WebDriverException) as e:
+                logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+                return {
+                    "target_url": url,
+                    "extracted": {
+                        "Username": "Data Retrieval Timed Out",
+                        "Bio": "Data Retrieval Timed Out (Platform Protected)",
+                        "Profile_Picture_URL": None,
+                        "Location_Activity_Patterns": ["Data Retrieval Timed Out (Platform Protected)"],
+                        "Website_Links": ["Data Retrieval Timed Out (Platform Protected)"],
+                        "Exif_Data": "Data Retrieval Timed Out (Platform Protected)"
+                    },
+                    "Forensic Collection Timestamp": self._get_utc_timestamp()
+                }
             
             soup = BeautifulSoup(driver.page_source, 'html.parser')
             
@@ -207,9 +228,13 @@ class SocialScraper:
         logger.info(f"Tracking changes for: {url}")
         driver = self._get_driver()
         try:
-            driver.set_page_load_timeout(15)
-            driver.get(url)
-            time.sleep(3)
+            try:
+                driver.set_page_load_timeout(15)
+                driver.get(url)
+                time.sleep(3)
+            except (TimeoutException, WebDriverException) as e:
+                logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+                return {"status": "Tracking Failed (Platform Protected/Timeout)", "Forensic Collection Timestamp": self._get_utc_timestamp()}
             
             current_soup = BeautifulSoup(driver.page_source, 'html.parser')
             current_text = current_soup.get_text(separator='\n', strip=True)

@@ -4,7 +4,7 @@ import logging
 import requests
 from datetime import datetime
 from core.platforms import restyle_username
-from core.archiving import archive_page_silent, wayback_api_lookup, wayback_timeline_traversal
+from core.archiving import archive_page_silent, wayback_api_lookup, wayback_timeline_traversal, fallback_archive_search
 
 logger = logging.getLogger('OSINT_Forensics')
 
@@ -80,19 +80,53 @@ class CacheHunter:
         print(f"[{self._get_utc_timestamp()}] [*] Phase 2: Archives Searching...", flush=True)
         for platform, data in results.items():
             if data["status"] in ["Found", "Potential Hit (Bot Protected)"]:
+                print(f"[{self._get_utc_timestamp()}] [*] Searching Archives for: {data['url']}", flush=True)
                 try:
+                    found_archive = False
                     timeline = wayback_timeline_traversal(data["url"])
                     if timeline:
                         results[platform]["timeline"] = timeline
+                        if "Earliest" in timeline:
+                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback Earliest): {timeline['Earliest'].get('url', '')}", flush=True)
+                            found_archive = True
+                        if "Latest" in timeline and timeline.get("Earliest", {}).get("timestamp") != timeline["Latest"].get("timestamp"):
+                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback Latest): {timeline['Latest'].get('url', '')}", flush=True)
+                            found_archive = True
+                    
+                    if not found_archive and data.get("snapshots"):
+                        first = data["snapshots"][0]
+                        link = f"http://web.archive.org/web/{first.get('timestamp')}/{first.get('original')}"
+                        print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback API): {link}", flush=True)
+                        found_archive = True
+
+                    if not found_archive:
+                        fallback = fallback_archive_search(data["url"])
+                        if fallback:
+                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} ({fallback['tool']}): {fallback['url']}", flush=True)
+                            results[platform]["archive_hits"] = [fallback['url']]
+
                 except Exception as e:
                     logger.debug(f"Phase 2 timeline error for {platform}: {e}")
             elif data["status"] == "Not Found":
+                print(f"[{self._get_utc_timestamp()}] [*] Searching Archives for: {data['url']}", flush=True)
                 try:
+                    found_ghost = False
                     snapshots = wayback_api_lookup(data["url"])
                     if snapshots:
                         results[platform]["status"] = "Ghost Profile Recovered"
                         results[platform]["snapshots"] = snapshots
-                        print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} (Deleted Evidence Found)", flush=True)
+                        first = snapshots[0]
+                        link = f"http://web.archive.org/web/{first.get('timestamp')}/{first.get('original')}" if first.get('timestamp') else ""
+                        print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} (Wayback API): {link}", flush=True)
+                        found_ghost = True
+
+                    if not found_ghost:
+                        fallback = fallback_archive_search(data["url"])
+                        if fallback:
+                            results[platform]["status"] = "Ghost Profile Recovered"
+                            print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} ({fallback['tool']}): {fallback['url']}", flush=True)
+                            results[platform]["archive_hits"] = [fallback['url']]
+
                 except Exception as e:
                     logger.debug(f"Phase 2 ghost recovery error for {platform}: {e}")
                     

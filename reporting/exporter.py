@@ -55,14 +55,21 @@ class Exporter:
         pdf.set_font("Arial", '', 12)
         
         for key, value in target_summary.items():
-            if not value or value == "N/A" or value == "None" or value == "[]" or value == "{}":
+            if key in ["Bio", "Exif"]:
+                continue
+                
+            display_value = value
+            if key == "Type" and value == "Username":
+                display_value = "Username Searching"
+                
+            if not display_value or display_value == "N/A" or display_value == "None" or display_value == "[]" or display_value == "{}":
                 pdf.multi_cell(0, 8, f"{key}: Data Not Publicly Available")
                 continue
             
             try:
                 # Format Python dictionary/list into a clean bulleted list
-                if isinstance(value, str) and (value.startswith('[') or value.startswith('{')):
-                    parsed_val = ast.literal_eval(value)
+                if isinstance(display_value, str) and (display_value.startswith('[') or display_value.startswith('{')):
+                    parsed_val = ast.literal_eval(display_value)
                     pdf.multi_cell(0, 8, f"{key}:")
                     if isinstance(parsed_val, list):
                         for item in parsed_val:
@@ -74,11 +81,10 @@ class Exporter:
             except (SyntaxError, ValueError):
                 pass
                 
-            safe_val = self._safe_text(value)
+            safe_val = self._safe_text(display_value)
             # Use multi_cell to handle layout constraints with long-form data
             pdf.multi_cell(0, 8, f"{key}: {safe_val}")
             
-        pdf.multi_cell(0, 8, "Archival Status: Evidence Frozen on Wayback Machine")
         pdf.ln(10)
         
         # 2. Scope of Investigation (OSINT Platform Coverage)
@@ -142,7 +148,19 @@ class Exporter:
         
         archive_found = False
         if isinstance(cache_results, dict) and "Cross_Platform_Presence" in cache_results:
+            has_archives = False
             for platform, data in cache_results["Cross_Platform_Presence"].items():
+                if data.get("status") in ["Found", "Potential Hit (Bot Protected)"] and data.get("snapshots"):
+                    if not has_archives:
+                        pdf.multi_cell(0, 6, "Wayback Machine Discovery Links:")
+                        has_archives = True
+                    first_snap = data["snapshots"][0]
+                    ts = first_snap.get("timestamp", "Unknown")
+                    orig = first_snap.get("original", "")
+                    link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
+                    pdf.multi_cell(0, 6, f"  * {platform}: {link} (Date: {ts})")
+                    archive_found = True
+                    
                 if data.get("status") == "Ghost Profile Recovered" and data.get("snapshots"):
                     first_snap = data["snapshots"][0]
                     ts = first_snap.get("timestamp", "Unknown")
@@ -166,6 +184,13 @@ class Exporter:
                         if timeline.get("Earliest", {}).get("timestamp") != ts:
                             pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} (Latest) | Evidence Date: {ts} | Archive URL: {link}")
                             archive_found = True
+
+                if "archive_hits" in data and data["archive_hits"]:
+                    for hit_link in data["archive_hits"]:
+                        status_prefix = "[RECOVERED]" if data.get("status") == "Ghost Profile Recovered" else "[ARCHIVE FOUND]"
+                        # We use 'Unknown' for date since fallback tools don't inherently provide a timestamp in the URL like Wayback
+                        pdf.multi_cell(0, 6, f"{status_prefix} Platform: {platform} | Archive URL: {hit_link}")
+                        archive_found = True
 
         if track_results:
             status = track_results.get("status", "")
@@ -201,7 +226,10 @@ class Exporter:
         pdf.cell(0, 6, "- Dashed Edges: Mentions/Interactions", 0, 1, 'L')
         pdf.ln(10)
         
+        network_map_hash = None
         if network_map_path and os.path.exists(network_map_path):
+            with open(network_map_path, "rb") as f_obj:
+                network_map_hash = hashlib.md5(f_obj.read()).hexdigest()
             pdf.image(network_map_path, w=185)
             os.remove(network_map_path)
         else:
@@ -221,7 +249,7 @@ class Exporter:
             for node, score in centrality_data["top_influencers"]:
                 if score > 0:
                     safe_node = self._safe_text(node)
-                    pdf.multi_cell(0, 8, f"- {safe_node} ($C_d = {score:.4f}$)")
+                    pdf.multi_cell(0, 8, f"- {safe_node}")
                     has_valid = True
             if not has_valid:
                 pdf.multi_cell(0, 8, "No Key Nodes found with Centrality score > 0.")

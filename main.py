@@ -95,11 +95,26 @@ def main():
             hunter_report_json = cache_hunter.generate_report(args.target, is_url=is_url)
             cache_results = json.loads(hunter_report_json)
             
+            # Scrape found profiles to get metadata for Username targets
+            scraper_results = []
+            if not is_url:
+                count = 0
+                if isinstance(cache_results, dict) and "Findings" in cache_results and "Cross_Platform_Presence" in cache_results["Findings"]:
+                    for platform, data in cache_results["Findings"]["Cross_Platform_Presence"].items():
+                        if data.get("status") in ["Found", "Potential Hit (Bot Protected)"]:
+                            url = data.get("url")
+                            if url:
+                                p_data = scraper.extract_profile(url)
+                                if p_data:
+                                    scraper_results.append(p_data)
+                                    count += 1
+                                    if count >= 3:
+                                        break
+                                        
             # 3. Graph Engine
             graph_engine.identity_linking(cache_results)
-            if not is_url:
-                 # Link username data if it's a cross-platform search
-                 graph_engine.identity_linking([profile_data])
+            if not is_url and scraper_results:
+                 graph_engine.identity_linking(scraper_results)
                  
             centrality_data = graph_engine.analyze_clusters()
             
@@ -110,20 +125,58 @@ def main():
             if is_url:
                 track_results = scraper.track_changes(args.target)
                 
-            exif = profile_data.get("extracted", {}).get("Exif_Data", "N/A")
-            if exif in ["No Exif Metadata", "Extraction Failed", "N/A", "No Image URL"]:
-                exif = "N/A"
+            bio = "Data Not Publicly Available"
+            location = "Data Not Publicly Available"
+            websites = "Data Not Publicly Available"
+            exif = "Data Not Publicly Available"
+            
+            if is_url:
+                ext = profile_data.get("extracted", {})
+                bio = ext.get("Bio") or "Data Not Publicly Available"
+                location = ext.get("Location_Activity_Patterns") or "Data Not Publicly Available"
+                websites = ext.get("Website_Links") or "Data Not Publicly Available"
+                exif_data = ext.get("Exif_Data")
+                if exif_data and exif_data not in ["No Exif Metadata", "Extraction Failed", "N/A", "No Image URL"]:
+                    exif = exif_data
+            else:
+                for profile in scraper_results:
+                    ext = profile.get("extracted", {})
+                    if bio == "Data Not Publicly Available" and ext.get("Bio"):
+                        bio = ext["Bio"]
+                    if location == "Data Not Publicly Available" and ext.get("Location_Activity_Patterns"):
+                        location = str(ext["Location_Activity_Patterns"])
+                    if websites == "Data Not Publicly Available" and ext.get("Website_Links"):
+                        websites = str(ext["Website_Links"])
+                    if exif == "Data Not Publicly Available" and ext.get("Exif_Data") not in ["No Exif Metadata", "Extraction Failed", "N/A", "No Image URL", None]:
+                        exif = ext["Exif_Data"]
+            
+            archival_links = []
+            if is_url:
+                from core.archiving import generate_archive_links
+                archival_links = list(generate_archive_links(args.target).values())
+            else:
+                if isinstance(cache_results, dict) and "Findings" in cache_results and "Cross_Platform_Presence" in cache_results["Findings"]:
+                    for platform, data in cache_results["Findings"]["Cross_Platform_Presence"].items():
+                        if "timeline" in data and "Latest" in data["timeline"]:
+                            archival_links.append(data["timeline"]["Latest"].get("url"))
+                        elif "snapshots" in data and data["snapshots"]:
+                            snap = data["snapshots"][0]
+                            ts = snap.get("timestamp", "")
+                            orig = snap.get("original", "")
+                            if ts and orig:
+                                archival_links.append(f"http://web.archive.org/web/{ts}/{orig}")
 
-            target_data = {
+            Master_Metadata = {
                 "Target": args.target,
                 "Type": "URL" if is_url else "Username",
-                "Username/Title": profile_data.get("extracted", {}).get("Username", "N/A"),
-                "Bio": profile_data.get("extracted", {}).get("Bio", "N/A"),
-                "Location": str(profile_data.get("extracted", {}).get("Location_Activity_Patterns", "[]")),
-                "Website Links": str(profile_data.get("extracted", {}).get("Website_Links", "[]")),
-                "Exif": exif
+                "Username/Title": profile_data.get("extracted", {}).get("Username", args.target) if is_url else args.target,
+                "Bio": bio,
+                "Location": str(location),
+                "Website Links": str(websites),
+                "Exif": exif,
+                "Archival Links": str(archival_links) if archival_links else "Data Not Publicly Available"
             }
-            exporter.generate_pdf(target_data, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
+            exporter.generate_pdf(Master_Metadata, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
             logger.info("Full pipeline execution completed successfully.")
         else:
             logger.info(f"Running specific mode: {args.mode} on target: {args.target}")

@@ -65,12 +65,13 @@ class Visualizer:
         plt.title("Advanced OSINT Analysis - Suspect Network Map", fontsize=18, fontweight='bold', pad=20)
         plt.axis('off')
         
-        # Save output
-        # Required by specs: network_map.png
-        generic_path = os.path.join(self.evidence_dir, "network_map.png")
+        # Save output temporarily in system tmp dir to avoid creating/removing file in evidence dir
+        import tempfile
+        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".png")
+        os.close(tmp_fd)
         
-        plt.savefig(generic_path, format="PNG", bbox_inches='tight', dpi=300)
+        plt.savefig(tmp_path, format="PNG", bbox_inches='tight', dpi=300)
         plt.close()
         
-        logger.info(f"Network map successfully rendered and saved to {generic_path}")
-        return generic_path
+        logger.info(f"Network map successfully rendered and saved to temporary file {tmp_path}")
+        return tmp_path
