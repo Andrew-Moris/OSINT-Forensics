@@ -103,6 +103,8 @@ class Exporter:
         for platform_name, config in PLATFORM_CONFIG.items():
             if platform_name in platform_data:
                 status = platform_data[platform_name].get("status", "Unknown")
+                if status == "Ghost Profile Recovered":
+                    status = "Archive Profile Found"
                 url = platform_data[platform_name].get("url", "N/A")
             else:
                 status = "Not Checked"
@@ -321,12 +323,16 @@ class Exporter:
                     except Exception:
                         pass
         
+        if network_map_hash:
+            pdf.multi_cell(0, 6, f"[MD5] Network_Map_Embedded.png: {network_map_hash}")
+            
         timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
         pdf_path = os.path.join(self.evidence_dir, f"Forensic_Report_{timestamp}.pdf")
         
         try:
             pdf.output(pdf_path)
             logger.info(f"Professional PDF Report generated successfully: {pdf_path}")
+            
             return pdf_path
         except Exception as e:
             logger.error(f"Failed to generate PDF Report: {e}")
