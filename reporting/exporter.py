@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from urllib.parse import urlparse
 from core.platforms import PLATFORM_CONFIG
+from core.database import ForensicDatabase
 
 logger = logging.getLogger('OSINT_Forensics')
 
@@ -63,7 +64,10 @@ class Exporter:
                 display_value = "Username Searching"
                 
             if not display_value or display_value == "N/A" or display_value == "None" or display_value == "[]" or display_value == "{}":
-                pdf.multi_cell(0, 8, f"{key}: Data Not Publicly Available")
+                if key in ["Bio", "Location", "Exif", "Website Links"]:
+                    pdf.multi_cell(0, 8, f"{key}: Data Protected - Evidence Hash Generated")
+                else:
+                    pdf.multi_cell(0, 8, f"{key}: Data Not Publicly Available")
                 continue
             
             try:
@@ -145,7 +149,7 @@ class Exporter:
         # 4. Content Change Analysis
         pdf.add_page()
         pdf.set_font("Arial", 'B', 14)
-        pdf.cell(0, 10, "4. Content Change Analysis", 0, 1, 'L')
+        pdf.cell(0, 10, "4. Ghost Discovery & Content Change Analysis", 0, 1, 'L')
         pdf.set_font("Arial", '', 11)
         
         archive_found = False
@@ -163,35 +167,36 @@ class Exporter:
                     pdf.multi_cell(0, 6, f"  * {platform}: {link} (Date: {ts})")
                     archive_found = True
                     
-                if data.get("status") == "Ghost Profile Recovered" and data.get("snapshots"):
-                    first_snap = data["snapshots"][0]
-                    ts = first_snap.get("timestamp", "Unknown")
-                    orig = first_snap.get("original", "")
-                    link = f"http://web.archive.org/web/{ts}/{orig}" if ts != "Unknown" else "N/A"
-                    pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} | Evidence Date: {ts} | Archive URL: {link}")
+                if data.get("status") == "Ghost Profile Recovered":
+                    pdf.multi_cell(0, 6, f"\n[GHOST RECOVERED] Platform: {platform}")
+                    if data.get("snapshots"):
+                        first_snap = data["snapshots"][0]
+                        ts = first_snap.get("timestamp", "Unknown")
+                        link = first_snap.get("url", "N/A")
+                        pdf.multi_cell(0, 6, f"  - Snapshot Evidence: {ts} | Archive URL: {link}")
                     archive_found = True
                 
                 if "timeline" in data and data["timeline"]:
+                    if data.get("status") != "Ghost Profile Recovered":
+                        pdf.multi_cell(0, 6, f"\n[ARCHIVE FOUND] Platform: {platform}")
                     timeline = data["timeline"]
                     if "Earliest" in timeline:
                         earliest = timeline["Earliest"]
                         ts = earliest.get("timestamp", "Unknown")
                         link = earliest.get("url", "N/A")
-                        pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} (Earliest) | Evidence Date: {ts} | Archive URL: {link}")
+                        pdf.multi_cell(0, 6, f"  - Earliest Evidence: {ts} | Archive URL: {link}")
                         archive_found = True
                     if "Latest" in timeline:
                         latest = timeline["Latest"]
                         ts = latest.get("timestamp", "Unknown")
                         link = latest.get("url", "N/A")
                         if timeline.get("Earliest", {}).get("timestamp") != ts:
-                            pdf.multi_cell(0, 6, f"[RECOVERED] Platform: {platform} (Latest) | Evidence Date: {ts} | Archive URL: {link}")
+                            pdf.multi_cell(0, 6, f"  - Latest Evidence: {ts} | Archive URL: {link}")
                             archive_found = True
 
                 if "archive_hits" in data and data["archive_hits"]:
                     for hit_link in data["archive_hits"]:
-                        status_prefix = "[RECOVERED]" if data.get("status") == "Ghost Profile Recovered" else "[ARCHIVE FOUND]"
-                        # We use 'Unknown' for date since fallback tools don't inherently provide a timestamp in the URL like Wayback
-                        pdf.multi_cell(0, 6, f"{status_prefix} Platform: {platform} | Archive URL: {hit_link}")
+                        pdf.multi_cell(0, 6, f"  - [FALLBACK HIT] Archive URL: {hit_link}")
                         archive_found = True
 
         if track_results:
@@ -325,6 +330,20 @@ class Exporter:
         
         if network_map_hash:
             pdf.multi_cell(0, 6, f"[MD5] Network_Map_Embedded.png: {network_map_hash}")
+            
+        # Pull last 10 events from Forensic Database
+        pdf.ln(5)
+        pdf.set_font("Arial", 'B', 12)
+        pdf.cell(0, 10, "Recent Chain of Custody Logs (SQLite):", 0, 1, 'L')
+        pdf.set_font("Arial", '', 9)
+        
+        db = ForensicDatabase()
+        last_events = db.get_last_events(10)
+        if last_events:
+            for ts, action, url, h in last_events:
+                pdf.multi_cell(0, 5, f"[{ts}] {action} | {url[:50]}... | SHA256: {h[:16]}...")
+        else:
+            pdf.multi_cell(0, 6, "No database logs found.")
             
         timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
         pdf_path = os.path.join(self.evidence_dir, f"Forensic_Report_{timestamp}.pdf")

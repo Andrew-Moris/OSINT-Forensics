@@ -9,9 +9,7 @@ import difflib
 import requests
 import re
 
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.common.exceptions import TimeoutException, WebDriverException
+# Selenium imports moved inside methods to handle potential environment issues
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger('OSINT_Forensics')
@@ -35,7 +33,18 @@ class SocialScraper:
     def _get_url_md5(self, url):
         return hashlib.md5(url.encode('utf-8')).hexdigest()
 
+    def _get_sha256(self, file_path):
+        """Calculate SHA-256 hash of a file for forensic integrity."""
+        sha256_hash = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            for byte_block in iter(lambda: f.read(4096), b""):
+                sha256_hash.update(byte_block)
+        return sha256_hash.hexdigest()
+
     def _get_driver(self):
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+        
         chrome_options = Options()
         chrome_options.add_argument("--headless")
         chrome_options.add_argument("--no-sandbox")
@@ -58,10 +67,11 @@ class SocialScraper:
         driver = self._get_driver()
         try:
             try:
+                from selenium.common.exceptions import TimeoutException, WebDriverException
                 driver.set_page_load_timeout(15)
                 driver.get(url)
                 time.sleep(3) # Wait for page load
-            except (TimeoutException, WebDriverException) as e:
+            except Exception as e:
                 logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
                 return None
             
@@ -77,18 +87,22 @@ class SocialScraper:
             filepath = os.path.join(self.evidence_dir, filename)
             
             driver.save_screenshot(filepath)
+            screenshot_hash = self._get_sha256(filepath)
             
             # Also save HTML source for text tracking
             html_filename = f"source_{url_hash}_{safe_time}.html"
             html_filepath = os.path.join(self.evidence_dir, html_filename)
             with open(html_filepath, 'w', encoding='utf-8') as f:
                 f.write(driver.page_source)
+            html_hash = self._get_sha256(html_filepath)
                 
             logger.info(f"Evidence saved at {filepath}")
             return {
                 "url": url,
                 "screenshot_path": filepath,
+                "screenshot_hash": screenshot_hash,
                 "source_path": html_filepath,
+                "source_hash": html_hash,
                 "Forensic Collection Timestamp": timestamp,
                 "url_md5": url_hash
             }
@@ -114,10 +128,11 @@ class SocialScraper:
         driver = self._get_driver()
         try:
             try:
+                from selenium.common.exceptions import TimeoutException, WebDriverException
                 driver.set_page_load_timeout(15)
                 driver.get(url)
                 time.sleep(3)
-            except (TimeoutException, WebDriverException) as e:
+            except Exception as e:
                 logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
                 return {
                     "target_url": url,

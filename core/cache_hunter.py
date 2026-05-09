@@ -41,13 +41,12 @@ class CacheHunter:
             return []
 
     def cross_platform_search(self, username):
-        print(f"[{self._get_utc_timestamp()}] [*] Phase 1: Live Web Dorking...", flush=True)
+        print("[*] Phase 1: Live Web Dorking...", flush=True)
         results = {}
         
-        priority_list = ['X', 'Instagram', 'GitHub', 'Facebook', 'LinkedIn', 'YouTube']
-        sorted_platforms = sorted(self.platforms.items(), key=lambda x: (x[0] not in priority_list, priority_list.index(x[0]) if x[0] in priority_list else 999))
+        from concurrent.futures import ThreadPoolExecutor, as_completed
         
-        for platform, config in sorted_platforms:
+        def check_platform(platform, config):
             style = config.get('format', 'none')
             url_template = config.get('url')
             restyled_name = restyle_username(username, style)
@@ -55,60 +54,67 @@ class CacheHunter:
             try:
                 response = requests.get(url, headers=self.headers, timeout=5, allow_redirects=False)
                 if response.status_code == 200:
-                    print(f"[{self._get_utc_timestamp()}] [+] Found: {platform}", flush=True)
-                    found_links = []
                     text = response.text.lower()
+                    
+                    # Content-Aware Validation (Soft 404 Detection)
+                    negative_signatures = ['did not match any documents', 'no results', 'page not found', "doesn't exist", 'this account doesn’t exist', 'user not found']
+                    if any(sig in text for sig in negative_signatures):
+                        return platform, {"status": "Not Found", "url": url}
+
+                    found_links = []
                     for p_name, p_config in self.platforms.items():
                         if p_name != platform:
-                            domain = p_config.get('url', '').split('/')[2].replace('www.', '')
-                            if domain in text:
-                                found_links.append(domain)
+                            p_url = p_config.get('url', '')
+                            if p_url:
+                                parts = p_url.split('/')
+                                if len(parts) > 2:
+                                    domain = parts[2].replace('www.', '')
+                                    if domain in text:
+                                        found_links.append(domain)
                     
                     archive_page_silent(url)
-                    
                     snapshots = self.wayback_lookup(url, silent=True)
-                    results[platform] = {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
+                    return platform, {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
                 elif response.status_code == 404:
-                    results[platform] = {"status": "Not Found", "url": url}
+                    return platform, {"status": "Not Found", "url": url}
                 elif response.status_code == 403:
-                    results[platform] = {"status": "Potential Hit (Bot Protected)", "url": url}
+                    return platform, {"status": "Potential Hit (Bot Protected)", "url": url}
                 else:
-                    results[platform] = {"status": f"Status {response.status_code}", "url": url}
+                    return platform, {"status": f"Status {response.status_code}", "url": url}
             except Exception:
-                results[platform] = {"status": "Error", "url": url}
+                return platform, {"status": "Error", "url": url}
+
+        with ThreadPoolExecutor(max_workers=15) as executor:
+            future_to_platform = {executor.submit(check_platform, p, c): p for p, c in self.platforms.items()}
+            for future in as_completed(future_to_platform):
+                platform, res = future.result()
+                results[platform] = res
                 
-        print(f"[{self._get_utc_timestamp()}] [*] Phase 2: Archives Searching...", flush=True)
+        print("[*] Phase 2: Archives Searching (Ghost Recovery)...", flush=True)
         for platform, data in results.items():
             if data["status"] in ["Found", "Potential Hit (Bot Protected)"]:
-                print(f"[{self._get_utc_timestamp()}] [*] Searching Archives for: {data['url']}", flush=True)
                 try:
                     found_archive = False
                     timeline = wayback_timeline_traversal(data["url"])
                     if timeline:
                         results[platform]["timeline"] = timeline
                         if "Earliest" in timeline:
-                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback Earliest): {timeline['Earliest'].get('url', '')}", flush=True)
                             found_archive = True
                         if "Latest" in timeline and timeline.get("Earliest", {}).get("timestamp") != timeline["Latest"].get("timestamp"):
-                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback Latest): {timeline['Latest'].get('url', '')}", flush=True)
                             found_archive = True
                     
                     if not found_archive and data.get("snapshots"):
                         first = data["snapshots"][0]
-                        link = f"http://web.archive.org/web/{first.get('timestamp')}/{first.get('original')}"
-                        print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback API): {link}", flush=True)
                         found_archive = True
 
                     if not found_archive:
                         fallback = fallback_archive_search(data["url"])
                         if fallback:
-                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} ({fallback['tool']}): {fallback['url']}", flush=True)
                             results[platform]["archive_hits"] = [fallback['url']]
 
                 except Exception as e:
-                    logger.debug(f"Phase 2 timeline error for {platform}: {e}")
+                    pass
             elif data["status"] == "Not Found":
-                print(f"[{self._get_utc_timestamp()}] [*] Searching Archives for: {data['url']}", flush=True)
                 try:
                     found_ghost = False
                     snapshots = wayback_api_lookup(data["url"])
@@ -116,19 +122,29 @@ class CacheHunter:
                         results[platform]["status"] = "Ghost Profile Recovered"
                         results[platform]["snapshots"] = snapshots
                         first = snapshots[0]
-                        link = f"http://web.archive.org/web/{first.get('timestamp')}/{first.get('original')}" if first.get('timestamp') else ""
-                        print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} (Wayback API): {link}", flush=True)
+                        ts = first.get('timestamp')
+                        link = first.get('url', '')
+                        
+                        # Dynamic Scrape Fallback Check
+                        try:
+                            resp = requests.get(link, headers=self.headers, timeout=10)
+                            if len(resp.text) < 2000 or "Got an HTTP 301 response at crawl time" in resp.text:
+                                results[platform]["needs_dynamic_scrape"] = True
+                        except Exception:
+                            results[platform]["needs_dynamic_scrape"] = True
+                            
+                        print(f"[RECOVERED] {platform} ({ts})", flush=True)
                         found_ghost = True
 
                     if not found_ghost:
                         fallback = fallback_archive_search(data["url"])
                         if fallback:
                             results[platform]["status"] = "Ghost Profile Recovered"
-                            print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} ({fallback['tool']}): {fallback['url']}", flush=True)
+                            print(f"[RECOVERED] {platform} ({fallback.get('tool', 'Fallback')})", flush=True)
                             results[platform]["archive_hits"] = [fallback['url']]
 
                 except Exception as e:
-                    logger.debug(f"Phase 2 ghost recovery error for {platform}: {e}")
+                    pass
                     
         return results
 

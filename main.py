@@ -1,12 +1,11 @@
-print("CORE_DEBUG: Interpreter started.", flush=True)
+# Interpreter started
 import argparse
 import logging
 from datetime import datetime
 import os
 import sys
 import json
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
+# Selenium imports moved inside setup_selenium for better Docker startup visibility
 
 # Import classes from other modules
 from core.scraper import SocialScraper
@@ -14,6 +13,7 @@ from core.cache_hunter import CacheHunter
 from analysis.graph_engine import GraphEngine
 from reporting.exporter import Exporter
 from reporting.visualizer import Visualizer
+from core.database import ForensicDatabase
 
 # Setup Forensic Logging
 class ForensicFormatter(logging.Formatter):
@@ -23,16 +23,19 @@ class ForensicFormatter(logging.Formatter):
         return super().format(record)
 
 logger = logging.getLogger('OSINT_Forensics')
-logger.setLevel(logging.INFO)
+logger.setLevel(logging.WARNING)
 # Force output to stdout for Docker visibility
 ch = logging.StreamHandler(sys.stdout)
-ch.setLevel(logging.INFO)
+ch.setLevel(logging.WARNING)
 formatter = ForensicFormatter('[%(asctime)s] %(levelname)s - %(message)s')
 ch.setFormatter(formatter)
 logger.addHandler(ch)
-print("DEBUG: OSINT-Forensics Modules Loaded Successfully.", flush=True)
+# Modules loaded
 
 def setup_selenium():
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+    
     logger.info("Initializing Selenium WebDriver")
     chrome_options = Options()
     # Required for Docker environment
@@ -48,7 +51,6 @@ def setup_selenium():
     return driver
 
 def main():
-    print("DEBUG: Main execution starting...", flush=True)
     parser = argparse.ArgumentParser(description="Advanced Digital Forensics & OSINT Investigation Tool")
     parser.add_argument("--target", required=True, help="Target URL or Username")
     parser.add_argument("--mode", required=True, choices=['archive', 'osint', 'graph', 'report', 'full'], help="Execution mode")
@@ -72,6 +74,7 @@ def main():
     graph_engine = GraphEngine()
     exporter = Exporter()
     visualizer = Visualizer()
+    db = ForensicDatabase()
     
     # Run Selenium
     driver = None
@@ -87,7 +90,9 @@ def main():
             profile_data = {}
             if is_url:
                 profile_data = scraper.extract_profile(args.target)
-                scraper.capture_evidence(args.target)
+                evidence = scraper.capture_evidence(args.target)
+                if evidence:
+                    db.log_event("ARCHIVE", evidence["url"], evidence["screenshot_hash"])
             else:
                 profile_data = {"target_url": args.target, "extracted": {"Username": args.target}}
             
@@ -95,18 +100,32 @@ def main():
             hunter_report_json = cache_hunter.generate_report(args.target, is_url=is_url)
             cache_results = json.loads(hunter_report_json)
             
+            # Log discoveries to Forensic Database
+            if "Findings" in cache_results and "Cross_Platform_Presence" in cache_results["Findings"]:
+                presence = cache_results["Findings"]["Cross_Platform_Presence"]
+                for plat, data in presence.items():
+                    if data.get("status") == "Found":
+                        db.log_event("SEARCH", data["url"], "Identity Verified")
+                    elif data.get("status") == "Ghost Profile Recovered":
+                        db.log_event("RECOVER", data["url"], "Archive Recovery")
+            
             # Scrape found profiles to get metadata for Username targets
             scraper_results = []
             if not is_url:
                 count = 0
                 if isinstance(cache_results, dict) and "Findings" in cache_results and "Cross_Platform_Presence" in cache_results["Findings"]:
                     for platform, data in cache_results["Findings"]["Cross_Platform_Presence"].items():
-                        if data.get("status") in ["Found", "Potential Hit (Bot Protected)"]:
+                        if data.get("status") in ["Found", "Potential Hit (Bot Protected)", "Ghost Profile Recovered"]:
                             url = data.get("url")
+                            if data.get("status") == "Ghost Profile Recovered" and data.get("needs_dynamic_scrape") and data.get("snapshots"):
+                                url = data["snapshots"][0].get("url")
                             if url:
                                 p_data = scraper.extract_profile(url)
                                 if p_data:
                                     scraper_results.append(p_data)
+                                    evidence = scraper.capture_evidence(url)
+                                    if evidence:
+                                        db.log_event("ARCHIVE", evidence["url"], evidence["screenshot_hash"])
                                     count += 1
                                     if count >= 3:
                                         break
