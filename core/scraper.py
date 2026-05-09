@@ -52,17 +52,23 @@ class SocialScraper:
         driver = webdriver.Chrome(options=chrome_options)
         return driver
 
+    def _load_page(self, driver, url):
+        """Helper to load a page with timeout handling to remove redundant code."""
+        try:
+            driver.set_page_load_timeout(15)
+            driver.get(url)
+            time.sleep(3)
+            return True
+        except (TimeoutException, WebDriverException):
+            logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+            return False
+
     def capture_evidence(self, url):
         """Take a full-page snapshot and save to evidence."""
         logger.info(f"Capturing evidence for: {url}")
         driver = self._get_driver()
         try:
-            try:
-                driver.set_page_load_timeout(15)
-                driver.get(url)
-                time.sleep(3) # Wait for page load
-            except (TimeoutException, WebDriverException) as e:
-                logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+            if not self._load_page(driver, url):
                 return None
             
             timestamp = self._get_utc_timestamp()
@@ -113,12 +119,7 @@ class SocialScraper:
         logger.info(f"Extracting profile data for: {url}")
         driver = self._get_driver()
         try:
-            try:
-                driver.set_page_load_timeout(15)
-                driver.get(url)
-                time.sleep(3)
-            except (TimeoutException, WebDriverException) as e:
-                logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+            if not self._load_page(driver, url):
                 return {
                     "target_url": url,
                     "extracted": {
@@ -228,12 +229,7 @@ class SocialScraper:
         logger.info(f"Tracking changes for: {url}")
         driver = self._get_driver()
         try:
-            try:
-                driver.set_page_load_timeout(15)
-                driver.get(url)
-                time.sleep(3)
-            except (TimeoutException, WebDriverException) as e:
-                logger.warning(f"[SKIPPED] Timeout on {url} (Platform Protected)")
+            if not self._load_page(driver, url):
                 return {"status": "Tracking Failed (Platform Protected/Timeout)", "Forensic Collection Timestamp": self._get_utc_timestamp()}
             
             current_soup = BeautifulSoup(driver.page_source, 'html.parser')

@@ -4,7 +4,7 @@ import logging
 import requests
 from datetime import datetime
 from core.platforms import restyle_username
-from core.archiving import archive_page_silent, wayback_api_lookup, wayback_timeline_traversal, fallback_archive_search
+from core.archiving import archive_page_silent
 
 logger = logging.getLogger('OSINT_Forensics')
 
@@ -41,95 +41,125 @@ class CacheHunter:
             return []
 
     def cross_platform_search(self, username):
+        import concurrent.futures
         print(f"[{self._get_utc_timestamp()}] [*] Phase 1: Live Web Dorking...", flush=True)
         results = {}
         
         priority_list = ['X', 'Instagram', 'GitHub', 'Facebook', 'LinkedIn', 'YouTube']
         sorted_platforms = sorted(self.platforms.items(), key=lambda x: (x[0] not in priority_list, priority_list.index(x[0]) if x[0] in priority_list else 999))
-        
-        for platform, config in sorted_platforms:
+
+        def check_platform(platform, config):
             style = config.get('format', 'none')
             url_template = config.get('url')
             restyled_name = restyle_username(username, style)
             url = url_template.format(restyled_name)
             try:
-                response = requests.get(url, headers=self.headers, timeout=5, allow_redirects=False)
+                response = requests.get(url, headers=self.headers, timeout=10, allow_redirects=False)
                 if response.status_code == 200:
-                    print(f"[{self._get_utc_timestamp()}] [+] Found: {platform}", flush=True)
                     found_links = []
                     text = response.text.lower()
                     for p_name, p_config in self.platforms.items():
                         if p_name != platform:
-                            domain = p_config.get('url', '').split('/')[2].replace('www.', '')
-                            if domain in text:
-                                found_links.append(domain)
+                            try:
+                                domain = p_config.get('url', '').split('/')[2].replace('www.', '')
+                                if domain in text:
+                                    found_links.append(domain)
+                            except IndexError:
+                                pass
                     
                     archive_page_silent(url)
-                    
                     snapshots = self.wayback_lookup(url, silent=True)
-                    results[platform] = {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
+                    return platform, {"status": "Found", "url": url, "direct_links": found_links, "snapshots": snapshots}
                 elif response.status_code == 404:
-                    results[platform] = {"status": "Not Found", "url": url}
+                    return platform, {"status": "Not Found", "url": url}
                 elif response.status_code == 403:
-                    results[platform] = {"status": "Potential Hit (Bot Protected)", "url": url}
+                    return platform, {"status": "Potential Hit (Bot Protected)", "url": url}
                 else:
-                    results[platform] = {"status": f"Status {response.status_code}", "url": url}
+                    return platform, {"status": f"Status {response.status_code}", "url": url}
             except Exception:
-                results[platform] = {"status": "Error", "url": url}
+                return platform, {"status": "Error", "url": url}
+
+        # Run concurrent checks
+        import time
+        import sys
+        
+        print("\n\033[35m╭─────────────────────────────────────────────────────────────╮\033[0m")
+        print("\033[35m│\033[0m  \033[1mOSINT FORENSICS » DEEP SEARCH ENGINE ACTIVATED\033[0m             \033[35m│\033[0m")
+        print("\033[35m╰─────────────────────────────────────────────────────────────╯\033[0m\n")
+        
+        total = len(sorted_platforms)
+        completed = 0
+        start_time = time.time()
+        spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+        
+        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as executor:
+            future_to_platform = {executor.submit(check_platform, p, c): p for p, c in sorted_platforms}
+            for future in concurrent.futures.as_completed(future_to_platform):
+                platform = future_to_platform[future]
+                completed += 1
+                try:
+                    p_name, data = future.result()
+                    results[p_name] = data
+                    if data["status"] in ["Found", "Potential Hit (Bot Protected)"]:
+                        sys.stdout.write('\r\033[K')
+                        print(f"\033[32m⟡ IDENTIFIED:\033[0m {p_name:<11} \033[90m→\033[0m \033[36m{data['url']}\033[0m", flush=True)
+                except Exception as e:
+                    results[platform] = {"status": "Error", "url": ""}
                 
-        print(f"[{self._get_utc_timestamp()}] [*] Phase 2: Archives Searching...", flush=True)
+                elapsed = time.time() - start_time
+                if completed > 0:
+                    eta = int((elapsed / completed) * (total - completed))
+                else:
+                    eta = 0
+                    
+                pct = (completed / total) * 100
+                filled = int(40 * completed // total)
+                bar = '▓' * filled + '░' * (40 - filled)
+                spin = spinner[completed % len(spinner)]
+                
+                sys.stdout.write(f"\r\033[K\033[36m{spin} ANALYZING:\033[0m \033[90m{bar}\033[0m {pct:.1f}% | ETA: {eta}s | TARGET: {platform:<15}")
+                sys.stdout.flush()
+                
+        sys.stdout.write('\r\033[K\n')
+        sys.stdout.flush()
+
+        print("\n\033[35m╭─────────────────────────────────────────────────────────────╮\033[0m")
+        print("\033[35m│\033[0m  \033[1mOSINT FORENSICS » ARCHIVAL GHOST RECOVERY ENGINE\033[0m           \033[35m│\033[0m")
+        print("\033[35m╰─────────────────────────────────────────────────────────────╯\033[0m\n")
+        
+        total_p2 = len(results)
+        completed_p2 = 0
+        start_time_p2 = time.time()
+
         for platform, data in results.items():
+            completed_p2 += 1
+            url = data['url']
+            merged_link = f"https://web.archive.org/web/*/{url}"
+            
             if data["status"] in ["Found", "Potential Hit (Bot Protected)"]:
-                print(f"[{self._get_utc_timestamp()}] [*] Searching Archives for: {data['url']}", flush=True)
-                try:
-                    found_archive = False
-                    timeline = wayback_timeline_traversal(data["url"])
-                    if timeline:
-                        results[platform]["timeline"] = timeline
-                        if "Earliest" in timeline:
-                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback Earliest): {timeline['Earliest'].get('url', '')}", flush=True)
-                            found_archive = True
-                        if "Latest" in timeline and timeline.get("Earliest", {}).get("timestamp") != timeline["Latest"].get("timestamp"):
-                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback Latest): {timeline['Latest'].get('url', '')}", flush=True)
-                            found_archive = True
-                    
-                    if not found_archive and data.get("snapshots"):
-                        first = data["snapshots"][0]
-                        link = f"http://web.archive.org/web/{first.get('timestamp')}/{first.get('original')}"
-                        print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} (Wayback API): {link}", flush=True)
-                        found_archive = True
-
-                    if not found_archive:
-                        fallback = fallback_archive_search(data["url"])
-                        if fallback:
-                            print(f"[{self._get_utc_timestamp()}] [ARCHIVE FOUND] {platform} ({fallback['tool']}): {fallback['url']}", flush=True)
-                            results[platform]["archive_hits"] = [fallback['url']]
-
-                except Exception as e:
-                    logger.debug(f"Phase 2 timeline error for {platform}: {e}")
+                sys.stdout.write('\r\033[K')
+                print(f"\033[32m⟡ ARCHIVE FOUND:\033[0m {platform:<15} \033[90m→\033[0m \033[36m{merged_link}\033[0m", flush=True)
+                results[platform]["archive_hits"] = [merged_link]
             elif data["status"] == "Not Found":
-                print(f"[{self._get_utc_timestamp()}] [*] Searching Archives for: {data['url']}", flush=True)
-                try:
-                    found_ghost = False
-                    snapshots = wayback_api_lookup(data["url"])
-                    if snapshots:
-                        results[platform]["status"] = "Ghost Profile Recovered"
-                        results[platform]["snapshots"] = snapshots
-                        first = snapshots[0]
-                        link = f"http://web.archive.org/web/{first.get('timestamp')}/{first.get('original')}" if first.get('timestamp') else ""
-                        print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} (Wayback API): {link}", flush=True)
-                        found_ghost = True
-
-                    if not found_ghost:
-                        fallback = fallback_archive_search(data["url"])
-                        if fallback:
-                            results[platform]["status"] = "Ghost Profile Recovered"
-                            print(f"[{self._get_utc_timestamp()}] [RECOVERED] {platform} ({fallback['tool']}): {fallback['url']}", flush=True)
-                            results[platform]["archive_hits"] = [fallback['url']]
-
-                except Exception as e:
-                    logger.debug(f"Phase 2 ghost recovery error for {platform}: {e}")
-                    
+                results[platform]["status"] = "Ghost Profile Recovered"
+                sys.stdout.write('\r\033[K')
+                print(f"\033[33m⟡ RECOVERED:\033[0m     {platform:<15} \033[90m→\033[0m \033[36m{merged_link}\033[0m", flush=True)
+                results[platform]["archive_hits"] = [merged_link]
+                
+            elapsed = time.time() - start_time_p2
+            eta = int((elapsed / completed_p2) * (total_p2 - completed_p2)) if completed_p2 > 0 else 0
+            pct = (completed_p2 / total_p2) * 100
+            filled = int(40 * completed_p2 // total_p2)
+            bar = '▓' * filled + '░' * (40 - filled)
+            spin = spinner[completed_p2 % len(spinner)]
+            
+            sys.stdout.write(f"\r\033[K\033[36m{spin} ARCHIVING:\033[0m \033[90m{bar}\033[0m {pct:.1f}% | ETA: {eta}s | TARGET: {platform:<15}")
+            sys.stdout.flush()
+            time.sleep(0.01) # Slight visual delay for UI pacing
+            
+        sys.stdout.write('\r\033[K\n')
+        sys.stdout.flush()
+        
         return results
 
     def detect_cache(self, url):

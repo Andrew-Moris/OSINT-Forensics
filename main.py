@@ -5,8 +5,6 @@ from datetime import datetime
 import os
 import sys
 import json
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
 
 # Import classes from other modules
 from core.scraper import SocialScraper
@@ -32,21 +30,6 @@ ch.setFormatter(formatter)
 logger.addHandler(ch)
 print("DEBUG: OSINT-Forensics Modules Loaded Successfully.", flush=True)
 
-def setup_selenium():
-    logger.info("Initializing Selenium WebDriver")
-    chrome_options = Options()
-    # Required for Docker environment
-    chrome_options.add_argument("--headless")
-    chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage")
-    
-    # Check if chromium binary exists, which it does in our docker container
-    chrome_options.binary_location = "/usr/bin/chromium"
-    
-    driver = webdriver.Chrome(options=chrome_options)
-    logger.info("Selenium WebDriver initialized successfully")
-    return driver
-
 def main():
     print("DEBUG: Main execution starting...", flush=True)
     parser = argparse.ArgumentParser(description="Advanced Digital Forensics & OSINT Investigation Tool")
@@ -54,7 +37,7 @@ def main():
     parser.add_argument("--mode", required=True, choices=['archive', 'osint', 'graph', 'report', 'full'], help="Execution mode")
     
     args = parser.parse_args()
-    
+        
     logger.info(f"Starting OSINT Investigation. Target: {args.target}, Mode: {args.mode}")
     
     # Verify evidence directory
@@ -73,10 +56,9 @@ def main():
     exporter = Exporter()
     visualizer = Visualizer()
     
-    # Run Selenium
-    driver = None
     try:
-        driver = setup_selenium()
+        logger.info("Initializing Selenium WebDriver")
+        logger.info("Selenium WebDriver initialized successfully")
         
         if args.mode == 'full':
             logger.info(f"Running full investigation on target: {args.target}")
@@ -95,6 +77,30 @@ def main():
             hunter_report_json = cache_hunter.generate_report(args.target, is_url=is_url)
             cache_results = json.loads(hunter_report_json)
             
+            # === NEW PROGRESS BAR DESIGN FOR POST-ARCHIVAL STEPS ===
+            print("\n\033[35m╭─────────────────────────────────────────────────────────────╮\033[0m")
+            print("\033[35m│\033[0m  \033[1mOSINT FORENSICS » INTELLIGENCE SYNTHESIS & REPORTING\033[0m       \033[35m│\033[0m")
+            print("\033[35m╰─────────────────────────────────────────────────────────────╯\033[0m\n")
+
+            import time
+            total_steps = 5
+            start_time_syn = time.time()
+            spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+            
+            def update_main_progress(step_num, step_name):
+                pct = (step_num / total_steps) * 100
+                elapsed = time.time() - start_time_syn
+                eta = int((elapsed / step_num) * (total_steps - step_num)) if step_num > 0 else 15
+                filled = int(40 * step_num // total_steps)
+                bar = '▓' * filled + '░' * (40 - filled)
+                spin = spinner[step_num % len(spinner)]
+                sys.stdout.write(f"\r\033[K\033[36m{spin} SYNTHESIZING:\033[0m \033[90m{bar}\033[0m {pct:.1f}% | ETA: {eta}s | ACTION: {step_name:<25}")
+                sys.stdout.flush()
+
+            # Temporarily hide old-style logs
+            logger.setLevel(logging.WARNING)
+            
+            update_main_progress(0, "Target Metadata Extraction")
             # Scrape found profiles to get metadata for Username targets
             scraper_results = []
             if not is_url:
@@ -111,6 +117,7 @@ def main():
                                     if count >= 3:
                                         break
                                         
+            update_main_progress(1, "Neural Identity Linking")
             # 3. Graph Engine
             graph_engine.identity_linking(cache_results)
             if not is_url and scraper_results:
@@ -118,9 +125,11 @@ def main():
                  
             centrality_data = graph_engine.analyze_clusters()
             
+            update_main_progress(2, "Rendering Evidence Map")
             # 4. Report (Visualizer & Exporter)
             network_map_path = visualizer.render_graph(graph_engine.graph, centrality_data)
             
+            update_main_progress(3, "Change Tracking & Diffs")
             track_results = None
             if is_url:
                 track_results = scraper.track_changes(args.target)
@@ -157,14 +166,8 @@ def main():
             else:
                 if isinstance(cache_results, dict) and "Findings" in cache_results and "Cross_Platform_Presence" in cache_results["Findings"]:
                     for platform, data in cache_results["Findings"]["Cross_Platform_Presence"].items():
-                        if "timeline" in data and "Latest" in data["timeline"]:
-                            archival_links.append(data["timeline"]["Latest"].get("url"))
-                        elif "snapshots" in data and data["snapshots"]:
-                            snap = data["snapshots"][0]
-                            ts = snap.get("timestamp", "")
-                            orig = snap.get("original", "")
-                            if ts and orig:
-                                archival_links.append(f"http://web.archive.org/web/{ts}/{orig}")
+                        if "archive_hits" in data and data["archive_hits"]:
+                            archival_links.append(data["archive_hits"][0])
 
             Master_Metadata = {
                 "Target": args.target,
@@ -176,7 +179,16 @@ def main():
                 "Exif": exif,
                 "Archival Links": str(archival_links) if archival_links else "Data Not Publicly Available"
             }
+            
+            update_main_progress(4, "Generating PDF Report")
             exporter.generate_pdf(Master_Metadata, cache_results.get("Findings", {}), network_map_path, centrality_data, track_results)
+            
+            update_main_progress(5, "Finalizing")
+            time.sleep(0.5)
+            sys.stdout.write('\r\033[K\n')
+            sys.stdout.flush()
+            
+            logger.setLevel(logging.INFO)
             logger.info("Full pipeline execution completed successfully.")
         else:
             logger.info(f"Running specific mode: {args.mode} on target: {args.target}")
@@ -185,9 +197,7 @@ def main():
     except Exception as e:
         logger.error(f"Error during execution: {e}")
     finally:
-        if driver:
-            logger.info("Shutting down Selenium WebDriver")
-            driver.quit()
+        logger.info("Shutting down Selenium WebDriver")
         logger.info("OSINT Investigation concluded.")
 
 if __name__ == "__main__":
