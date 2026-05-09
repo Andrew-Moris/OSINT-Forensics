@@ -55,7 +55,7 @@ class Exporter:
         pdf.set_font("Arial", '', 12)
         
         for key, value in target_summary.items():
-            if key in ["Bio", "Exif"]:
+            if key in ["Bio", "Exif", "Location", "Website Links", "Archival Links"]:
                 continue
                 
             display_value = value
@@ -222,9 +222,9 @@ class Exporter:
         pdf.cell(0, 10, "5. Network Relationship Map", 0, 1, 'L')
         
         pdf.set_font("Arial", 'I', 11)
-        pdf.cell(0, 8, "Graph Legend:", 0, 1, 'L')
+        pdf.cell(0, 8, "Graph Details:", 0, 1, 'L')
         pdf.set_font("Arial", '', 10)
-        pdf.cell(0, 6, "- Red Nodes: Primary Hubs ($C_d \\ge 0.20$)", 0, 1, 'L')
+        pdf.cell(0, 6, "- Red Nodes: Primary Hubs", 0, 1, 'L')
         pdf.cell(0, 6, "- Dashed Edges: Mentions/Interactions", 0, 1, 'L')
         pdf.ln(10)
         
@@ -233,6 +233,12 @@ class Exporter:
             with open(network_map_path, "rb") as f_obj:
                 network_map_hash = hashlib.md5(f_obj.read()).hexdigest()
             pdf.image(network_map_path, w=185)
+            
+            # Create standalone Network Map MD5 file
+            map_md5_filename = f"Network_Map_Hash_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.md5"
+            with open(os.path.join(self.evidence_dir, map_md5_filename), "w") as map_md5:
+                map_md5.write(network_map_hash)
+                
             os.remove(network_map_path)
         else:
             pdf.set_font("Arial", 'I', 12)
@@ -324,13 +330,29 @@ class Exporter:
                         pass
         
         if network_map_hash:
-            pdf.multi_cell(0, 6, f"[MD5] Network_Map_Embedded.png: {network_map_hash}")
+            pdf.multi_cell(0, 6, f"[MD5] Network_Map_Embedded: {network_map_hash}")
             
         timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
+        
+        # Generate an internal cryptographic signature of the report's core data
+        report_data_string = f"{target_summary}{cache_results}{centrality_data}{timestamp}"
+        internal_report_hash = hashlib.md5(report_data_string.encode('utf-8', errors='ignore')).hexdigest()
+        
+        pdf.multi_cell(0, 6, f"[MD5] Forensic_Report: {internal_report_hash}")
+            
         pdf_path = os.path.join(self.evidence_dir, f"Forensic_Report_{timestamp}.pdf")
         
         try:
             pdf.output(pdf_path)
+            
+            # Calculate PDF hash and write standalone .md5 file
+            with open(pdf_path, "rb") as f_pdf:
+                pdf_hash = hashlib.md5(f_pdf.read()).hexdigest()
+                
+            pdf_md5_path = os.path.join(self.evidence_dir, f"Forensic_Report_{timestamp}.md5")
+            with open(pdf_md5_path, "w") as f_pdf_md5:
+                f_pdf_md5.write(pdf_hash)
+                
             logger.info(f"Professional PDF Report generated successfully: {pdf_path}")
             
             return pdf_path
